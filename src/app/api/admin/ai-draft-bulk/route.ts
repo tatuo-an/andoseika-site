@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
+import { SubscriptionClient, type TextBlock } from "@/lib/subscription-client.mjs";
 import { auth } from "@/auth";
 import { isAdmin } from "@/lib/admin";
 
@@ -8,9 +9,13 @@ export const dynamic = "force-dynamic";
 const cooldown = new Map<string, number>();
 const COOLDOWN_MS = 5000;
 
-const client = process.env.ANTHROPIC_API_KEY
-  ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
-  : null;
+function makeClient(): Pick<SubscriptionClient, "messages"> | null {
+  if (process.env.AI_CONNECT_ENABLE === "1") {
+    if (process.env.VERCEL === "1") return null; // no cloud or paid fallback
+    return new SubscriptionClient("admin");
+  }
+  return process.env.ANTHROPIC_API_KEY ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY }) as unknown as Pick<SubscriptionClient, "messages"> : null;
+}
 
 // 各項目の AI への指示と目安長さ
 const FIELD_SPECS: Record<string, { label: string; intro: string; length: string }> = {
@@ -75,8 +80,9 @@ type RequestBody = {
 };
 
 export async function POST(req: NextRequest) {
+  const client = makeClient();
   if (!client) {
-    return NextResponse.json({ error: "AI機能が設定されていません（ANTHROPIC_API_KEY 未設定）" }, { status: 503 });
+    return NextResponse.json({ error: "AI機能を利用できません（定額接続は本人PCのみ／API設定を確認）" }, { status: 503 });
   }
 
   const session = await auth();
@@ -172,7 +178,7 @@ ${productInfo.join("\n")}`;
     });
 
     const text = res.content
-      .filter((b): b is Anthropic.TextBlock => b.type === "text")
+      .filter((b): b is TextBlock => b.type === "text")
       .map((b) => b.text)
       .join("\n")
       .trim();
